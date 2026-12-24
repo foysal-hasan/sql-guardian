@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script type="module" src="/static/account.js"></script>
+</head>
+<body>
+<header><a class="home" href="/" aria-label="All products">◂</a><strong>Account</strong><nav id="products" aria-label="Products"></nav><div class="who" id="who"></div></header>
+<p id="message" role="status" aria-live="polite"></p>
+<main class="page">
+  <h1 id="organization"></h1>
+  <p id="plan" class="soft"></p>
+  <section class="block"><h2>AI allowance this month</h2><div id="usage"></div></section>
+  <section class="block"><h2>Team</h2>
+    <div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Role</th><th scope="col"><span class="hide">Actions</span></th></tr></thead><tbody id="members"></tbody></table></div>
+    <form id="invite" class="row" hidden><label>Email <input name="email" type="email" required></label><label>Role <select name="role"><option value="member">Member</option><option value="admin">Admin</option></select></label><button class="main">Invite</button></form>
+  </section>
+  <section class="block" id="keys-block" hidden><h2>API keys</h2>
+    <p class="soft">For your own programs. Send a key as <code>Authorization: Bearer</code>. The API is described at <a href="/docs">/docs</a>.</p>
+    <div id="new-key"></div>
+    <div class="scroll"><table><thead><tr><th scope="col">Name</th><th scope="col">Starts with</th><th scope="col">Last used</th><th scope="col"><span class="hide">Actions</span></th></tr></thead><tbody id="keys"></tbody></table></div>
+    <form id="add-key" class="row"><label>Name <input name="name" maxlength="100" required></label><button>Create key</button></form>
+  </section>
+  <section class="block" id="history-block" hidden><h2>History</h2><div class="scroll"><table><tbody id="history"></tbody></table></div></section>
+</main>
+</body>
+</html>

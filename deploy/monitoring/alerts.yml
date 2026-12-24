@@ -1,0 +1,49 @@
+groups:
+  - name: service
+    rules:
+      - alert: ServiceDown
+        expr: up == 0
+        for: 2m
+        annotations: {summary: "{{ $labels.job }} does not answer"}
+      - alert: ManyErrors
+        expr: sum(rate(http_request_seconds_count{status=~"5.."}[5m])) / sum(rate(http_request_seconds_count[5m])) > 0.02
+        for: 5m
+        annotations: {summary: "{{ $value | humanizePercentage }} of requests fail"}
+      - alert: SlowResponses
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_seconds_bucket[5m]))) > 1
+        for: 10m
+        annotations: {summary: "5% of requests take longer than {{ $value | humanizeDuration }}"}
+      - alert: JobsWaiting
+        expr: jobs_oldest_seconds > 120
+        for: 5m
+        annotations: {summary: "The oldest job has waited {{ $value | humanizeDuration }}"}
+      - alert: JobsFailed
+        expr: delta(jobs_failed[1h]) > 0
+        annotations: {summary: "Jobs failed for good in the last hour"}
+  - name: ai
+    rules:
+      - alert: AiCallsFailing
+        expr: sum(rate(ai_calls_total{outcome!="end_turn"}[15m])) / sum(rate(ai_calls_total[15m])) > 0.2
+        for: 15m
+        annotations: {summary: "{{ $value | humanizePercentage }} of AI calls fail"}
+      - alert: AiBudgetNearlySpent
+        expr: ai_limit_dollars > 0 and ai_spent_dollars / ai_limit_dollars > 0.8
+        annotations: {summary: "{{ $value | humanizePercentage }} of this month's AI budget is spent"}
+  - name: server
+    rules:
+      - alert: DiskNearlyFull
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.15
+        for: 10m
+        annotations: {summary: "Only {{ $value | humanizePercentage }} of the disk is free"}
+      - alert: MemoryNearlyFull
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.08
+        for: 10m
+        annotations: {summary: "Only {{ $value | humanizePercentage }} of the memory is free"}
+      - alert: BackupMissing
+        expr: time() - backup_last_success_seconds > 100000 or absent(backup_last_success_seconds)
+        for: 30m
+        annotations: {summary: "No database backup succeeded for more than a day"}
+      - alert: DatabaseConnectionsHigh
+        expr: sum(pg_stat_activity_count) > 80
+        for: 10m
+        annotations: {summary: "{{ $value }} of 100 database connections are in use"}

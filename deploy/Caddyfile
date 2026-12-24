@@ -1,0 +1,17 @@
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	header -Server
+
+	@private path /metrics /health/*
+	respond @private 404
+
+	request_body {
+		max_size 6MB
+	}
+	reverse_proxy api:8000 {
+		# Hides the short gap while a new version starts.
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
+}

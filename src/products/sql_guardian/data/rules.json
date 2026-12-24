@@ -1,0 +1,33 @@
+{
+  "about": "Severity points are illustrative judgements, not measurements. Lock names follow the PostgreSQL documentation on explicit locking and ALTER TABLE. 'scales' means the risk grows with table size.",
+  "size_bands": [[10000, 0.4], [1000000, 1.0], [50000000, 1.3], [null, 1.6]],
+  "levels": {"critical": 80, "high": 50, "medium": 25, "low": 1},
+  "rules": {
+    "drop-table": {"points": 90, "kind": "data loss", "lock": "ACCESS EXCLUSIVE", "title": "Drops a table and its data", "why": "The data cannot be recovered without a backup, and running application code that uses the table will fail."},
+    "drop-column": {"points": 75, "kind": "data loss", "lock": "ACCESS EXCLUSIVE", "title": "Drops a column and its data", "why": "The values are lost, and application versions still running may select the column."},
+    "drop-schema": {"points": 95, "kind": "data loss", "lock": "ACCESS EXCLUSIVE", "title": "Drops a schema or database", "why": "Everything inside it is removed."},
+    "cascade": {"points": 60, "kind": "data loss", "lock": null, "title": "CASCADE removes dependent objects", "why": "Views, foreign keys or tables that are not named here can be removed too."},
+    "truncate": {"points": 90, "kind": "data loss", "lock": "ACCESS EXCLUSIVE", "title": "Empties a table", "why": "All rows are removed."},
+    "delete-all": {"points": 90, "kind": "data loss", "lock": "ROW EXCLUSIVE", "title": "DELETE without WHERE removes every row", "why": "A missing filter is a common mistake, and a large delete also bloats the table."},
+    "update-all": {"points": 60, "kind": "data change", "lock": "ROW EXCLUSIVE", "scales": true, "title": "UPDATE without WHERE rewrites every row", "why": "Old values are lost. All rows stay locked until commit, and the table bloats."},
+    "type-change": {"points": 60, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "Changing a column type can rewrite the table", "why": "Reads and writes wait while the table and its indexes are rebuilt. Some changes, such as widening varchar, avoid the rewrite; the old type is not visible in this script."},
+    "index-blocking": {"points": 55, "kind": "blocking", "lock": "SHARE", "scales": true, "title": "Index build blocks writes", "why": "Inserts, updates and deletes wait until the build finishes."},
+    "drop-index-blocking": {"points": 30, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "title": "Dropping an index blocks reads and writes", "why": "The drop waits for running queries, and new queries wait behind it."},
+    "reindex-blocking": {"points": 60, "kind": "blocking", "lock": "SHARE on the table, ACCESS EXCLUSIVE on the index", "scales": true, "title": "REINDEX blocks writes and use of the index", "why": "Writes wait for the full rebuild."},
+    "concurrently-in-transaction": {"points": 55, "kind": "will fail", "lock": null, "title": "CONCURRENTLY cannot run inside a transaction", "why": "PostgreSQL rejects the statement, so the migration stops here."},
+    "set-not-null": {"points": 50, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "SET NOT NULL scans the table under an exclusive lock", "why": "Reads and writes wait for the scan. It also fails if any row holds NULL."},
+    "not-null-no-default": {"points": 65, "kind": "will fail", "lock": "ACCESS EXCLUSIVE", "title": "Adds a required column without a default", "why": "This fails when the table has rows, and inserts from old application code fail afterwards."},
+    "default-rewrite": {"points": 60, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "New column rewrites the table", "why": "Each existing row needs its own stored value, so reads and writes wait for a full rewrite."},
+    "fk-validating": {"points": 50, "kind": "blocking", "lock": "SHARE ROW EXCLUSIVE on both tables", "scales": true, "title": "Foreign key checks all rows while blocking writes", "why": "Writes to both tables wait while existing rows are checked."},
+    "check-validating": {"points": 45, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "Check constraint scans the table under an exclusive lock", "why": "Reads and writes wait while existing rows are checked."},
+    "unique-blocking": {"points": 55, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "Unique or primary key constraint builds an index under an exclusive lock", "why": "Reads and writes wait for the index build. It fails if duplicates exist."},
+    "validate-same-transaction": {"points": 40, "kind": "blocking", "lock": "lock from ADD CONSTRAINT is still held", "scales": true, "title": "Validates a constraint in the transaction that added it", "why": "The stronger lock from ADD CONSTRAINT is held until commit, which cancels the benefit of NOT VALID."},
+    "rename": {"points": 55, "kind": "compatibility", "lock": "ACCESS EXCLUSIVE", "title": "Renaming breaks running application code", "why": "Code that uses the old name fails until every instance is updated."},
+    "table-rewrite": {"points": 75, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "Rewrites the whole table under an exclusive lock", "why": "Reads and writes wait until the rewrite is complete."},
+    "explicit-lock": {"points": 45, "kind": "blocking", "lock": "as written", "title": "Takes an explicit table lock", "why": "The lock is held until the transaction ends."},
+    "refresh-blocking": {"points": 35, "kind": "blocking", "lock": "ACCESS EXCLUSIVE", "scales": true, "title": "Refreshing a materialized view blocks readers", "why": "Queries on the view wait until the refresh finishes."},
+    "enum-in-transaction": {"points": 40, "kind": "will fail", "lock": null, "title": "New enum value inside a transaction", "why": "Before PostgreSQL 12 this is rejected. From 12 the new value cannot be used until the transaction commits."},
+    "no-lock-timeout": {"points": 20, "kind": "blocking", "lock": null, "title": "No lock_timeout before statements that need strong locks", "why": "If a long query is running, the migration waits for it and every new query waits behind the migration."},
+    "not-assessed": {"points": 25, "kind": "unknown", "lock": null, "title": "This statement was not assessed", "why": "No rule understands it, so its risk is unknown. Have someone review it."}
+  }
+}
