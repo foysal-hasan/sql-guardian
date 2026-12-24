@@ -1,0 +1,218 @@
+# Production on one server. Start it with deploy/deploy.sh, after deploy/setup.sh.
+name: sql-guardian
+
+x-app: &app
+  image: ${IMAGE:-sql-guardian:latest}
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging: &logging
+    driver: json-file
+    options: {max-size: 20m, max-file: "5"}
+  environment: &env
+    ENVIRONMENT: production
+    DB_HOST: db
+    DB_PORT: "5432"
+    DB_NAME: platform
+    REDIS_URL: redis://redis:6379/0
+
+services:
+  proxy:
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    command: [sh, -c, 'DOMAIN=$$(cat /run/secrets/domain) exec caddy run --config /etc/caddy/Caddyfile']
+    ports: ["${HTTP_PORT:-80}:80", "${HTTPS_PORT:-443}:443", "${HTTPS_PORT:-443}:443/udp"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    secrets: [domain]
+    networks: [web]
+    depends_on: {api: {condition: service_healthy}}
+    logging: *logging
+
+  api:
+    <<: *app
+    build: .
+    environment:
+      <<: *env
+      WEB_CONCURRENCY: ${API_PROCESSES:-4}
+      PROMETHEUS_MULTIPROC_DIR: /tmp/metrics
+    tmpfs: [/tmp, "/tmp/metrics:mode=1777"] # Emptied at every start, as the metrics files must be.
+    secrets: [db_app_password, public_url, signups_open, reviewed_products, smtp_host]
+    networks: [web, data]
+    depends_on: &ready
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 40s
+      start_interval: 2s
+    mem_limit: ${API_MEMORY:-2g}
+
+  worker:
+    <<: *app
+    command: [platform-worker]
+    environment:
+      <<: *env
+      WORKER_SLOTS: ${WORKER_SLOTS:-16}
+    secrets: [db_app_password, public_url, smtp_host, smtp_port, smtp_user, smtp_password, mail_from, anthropic_api_key, ai_monthly_limit_usd]
+    networks: [data, internet]
+    depends_on: *ready
+    stop_grace_period: 200s # A model call may still be running.
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:9100/', timeout=5)"]
+      interval: 30s
+      timeout: 6s
+      start_period: 30s
+    mem_limit: ${WORKER_MEMORY:-3g} # Large files are read in child processes of up to 1 GB.
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: [alembic, upgrade, head]
+    secrets: [db_app_password, db_owner_password, public_url, smtp_host]
+    networks: [data]
+    depends_on: {db: {condition: service_healthy}}
+
+  db:
+    image: docker.io/pgvector/pgvector:pg18
+    restart: unless-stopped
+    command:
+      - postgres
+      - -cshared_buffers=${DB_SHARED_BUFFERS:-1GB}
+      - -ceffective_cache_size=${DB_CACHE_SIZE:-3GB}
+      - -cwork_mem=8MB
+      - -cmax_connections=100
+      - -crandom_page_cost=1.1
+      - -cjit=off
+      - -clog_min_duration_statement=500
+      - -cidle_in_transaction_session_timeout=60s
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_admin_password
+    volumes:
+      - database:/var/lib/postgresql
+      - ./deploy/init-database.sh:/docker-entrypoint-initdb.d/init-database.sh:ro
+    secrets: [db_admin_password, db_owner_password, db_app_password]
+    networks: [data]
+    shm_size: 256m
+    stop_grace_period: 60s
+    healthcheck:
+      # Over TCP: during first-time setup Postgres listens only on its socket.
+      test: [CMD-SHELL, "pg_isready -q -h 127.0.0.1 -U postgres -d platform"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    logging: *logging
+
+  redis:
+    image: docker.io/library/redis:7-alpine
+    restart: unless-stopped
+    # Holds only rate-limit counters, so nothing is written to disk.
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 128mb, --maxmemory-policy, volatile-ttl]
+    networks: [data]
+    healthcheck: {test: [CMD, redis-cli, ping], interval: 5s, timeout: 3s, retries: 20}
+    logging: *logging
+
+  backup:
+    image: docker.io/pgvector/pgvector:pg18
+    restart: unless-stopped
+    entrypoint: [/backup.sh]
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - ./deploy/backups:/backups
+      - status:/status
+    secrets: [db_owner_password]
+    networks: [data]
+    depends_on: {db: {condition: service_healthy}}
+    logging: *logging
+
+  # Monitoring is optional: deploy/deploy.sh --monitoring. Reach Grafana (3000) and Prometheus (9090) through an
+  # SSH tunnel; both listen only on the server itself.
+  prometheus:
+    <<: &monitoring
+      profiles: [monitoring]
+      restart: unless-stopped
+      security_opt: [no-new-privileges:true]
+      logging: *logging
+    image: docker.io/prom/prometheus:v3.2.1
+    command: [--config.file=/etc/prometheus/prometheus.yml, --storage.tsdb.path=/prometheus, --storage.tsdb.retention.time=30d]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - metrics:/prometheus
+    networks: [data, web]
+
+  alertmanager: # Emails the warnings.
+    <<: *monitoring
+    image: docker.io/prom/alertmanager:v0.28.1
+    entrypoint: [/bin/sh, /start.sh]
+    volumes: ["./deploy/monitoring/alertmanager.sh:/start.sh:ro"]
+    secrets: [smtp_host, smtp_port, smtp_user, smtp_password, mail_from, alert_email]
+    networks: [data, internet]
+
+  grafana:
+    <<: *monitoring
+    image: docker.io/grafana/grafana-oss:12.0.0
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/service.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    secrets: [grafana_password]
+    networks: [data, web]
+
+  node-exporter: # Processor, memory and disk of the server, and when the last backup succeeded.
+    <<: *monitoring
+    image: docker.io/prom/node-exporter:v1.9.0
+    command: [--path.rootfs=/host, --collector.textfile.directory=/status]
+    volumes: ["/:/host:ro", "status:/status:ro"]
+    networks: [data]
+
+  postgres-exporter:
+    <<: *monitoring
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_URI: db:5432/platform?sslmode=disable
+      DATA_SOURCE_USER: platform_owner
+      DATA_SOURCE_PASS_FILE: /run/secrets/db_owner_password
+    secrets: [db_owner_password]
+    networks: [data]
+    depends_on: {db: {condition: service_healthy}}
+
+networks:
+  web:
+  internet:
+  data: {internal: true}
+
+volumes:
+  database:
+  certificates:
+  metrics:
+  status:
+
+secrets:
+  domain: {file: ./deploy/secrets/domain}
+  public_url: {file: ./deploy/secrets/public_url}
+  signups_open: {file: ./deploy/secrets/signups_open}
+  reviewed_products: {file: ./deploy/secrets/reviewed_products}
+  db_admin_password: {file: ./deploy/secrets/db_admin_password}
+  db_owner_password: {file: ./deploy/secrets/db_owner_password}
+  db_app_password: {file: ./deploy/secrets/db_app_password}
+  smtp_host: {file: ./deploy/secrets/smtp_host}
+  smtp_port: {file: ./deploy/secrets/smtp_port}
+  smtp_user: {file: ./deploy/secrets/smtp_user}
+  smtp_password: {file: ./deploy/secrets/smtp_password}
+  mail_from: {file: ./deploy/secrets/mail_from}
+  anthropic_api_key: {file: ./deploy/secrets/anthropic_api_key}
+  ai_monthly_limit_usd: {file: ./deploy/secrets/ai_monthly_limit_usd}
+  alert_email: {file: ./deploy/secrets/alert_email}
+  grafana_password: {file: ./deploy/secrets/grafana_password}
