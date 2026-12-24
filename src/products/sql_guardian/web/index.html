@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQL guardian</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="guardian.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <a class="home" href="/" aria-label="All products">◂</a><strong>SQL guardian</strong>
+  <nav aria-label="Main"><a href="#new">New review</a><a href="#reviews">Reviews</a></nav>
+  <div class="who" id="who"></div>
+</header>
+<p id="message" role="status" aria-live="polite"></p>
+<main id="new-view" class="page wide" hidden>
+  <h1>Review a PostgreSQL migration</h1>
+  <p>Your SQL is read, never run.</p>
+  <form id="new-form" class="stack columns">
+    <label>Migration SQL <textarea name="script" rows="18" maxlength="200000" spellcheck="false" required placeholder="ALTER TABLE orders ..."></textarea></label>
+    <div>
+      <label>Name <input name="name" maxlength="200" placeholder="0042_add_public_id"></label>
+      <label>PostgreSQL version <input name="version" type="number" min="9" max="30" value="16" required></label>
+      <label>Table sizes, one per line <textarea name="rows" rows="4" placeholder="orders = 50000000" aria-describedby="rows-help"></textarea></label>
+      <small id="rows-help">Optional. Large tables raise the risk of statements that block.</small>
+      <label class="check"><input name="implicit" type="checkbox"> My migration tool wraps this in a transaction</label>
+      <div class="row"><button class="main">Check migration</button><button id="example" type="button">Use an example</button></div>
+    </div>
+  </form>
+</main>
+<main id="reviews-view" class="page" hidden>
+  <h1>Reviews</h1>
+  <div class="scroll"><table><thead><tr><th scope="col">Migration</th><th scope="col">Risk</th><th scope="col">Decision</th><th scope="col">Added</th></tr></thead><tbody id="review-list"></tbody></table></div>
+  <div class="row"><button id="older" type="button" hidden>Show older</button></div>
+</main>
+<main id="review-view" class="page wide" tabindex="-1" hidden></main>
+</body>
+</html>
