@@ -1,0 +1,64 @@
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request:
+permissions: {contents: read}
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run mypy
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      redis: {image: "redis:7-alpine", ports: ["6380:6379"]}
+      postgres:
+        image: pgvector/pgvector:pg18
+        env: {POSTGRES_PASSWORD: ci}
+        ports: ["5544:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uv sync --locked
+      - name: Create the test database
+        env: {PGPASSWORD: ci}
+        run: |
+          psql -h 127.0.0.1 -p 5544 -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE platform_owner LOGIN CREATEDB PASSWORD 'dev-owner';
+          CREATE ROLE app LOGIN PASSWORD 'dev-app';
+          CREATE DATABASE platform_template OWNER platform_owner;
+          \connect platform_template
+          CREATE EXTENSION vector;
+          REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+          GRANT CREATE, USAGE ON SCHEMA public TO platform_owner;
+          SQL
+      - run: uv run pytest -q -n auto tests
+  image: # Built for every change. Published only from main, after all checks passed.
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: {contents: read, packages: write}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: docker build -t "ghcr.io/$GITHUB_REPOSITORY:sha-${GITHUB_SHA::7}" .
+      - name: Start it once
+        run: docker run --rm "ghcr.io/$GITHUB_REPOSITORY:sha-${GITHUB_SHA::7}" python -c "import entrypoints.api, entrypoints.worker"
+      - name: Publish
+        if: github.ref == 'refs/heads/main'
+        env: {TOKEN: "${{ secrets.GITHUB_TOKEN }}"}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag "$image:sha-${GITHUB_SHA::7}" "$image:latest"
+          # The registry sometimes refuses a push that works a moment later.
+          push() { for wait in 10 30 60; do docker push "$1" && return; sleep "$wait"; done; docker push "$1"; }
+          push "$image:sha-${GITHUB_SHA::7}"
+          push "$image:latest"
