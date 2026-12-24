@@ -1,0 +1,66 @@
+[project]
+name = "sql-guardian"
+version = "1.0.0"
+description = "Find the locks, rewrites and data loss in a PostgreSQL migration before you run it."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "alembic>=1.20",
+    "anthropic>=2.25",
+    "argon2-cffi>=25.1",
+    "email-validator>=2.2",
+    "fastapi>=0.168",
+    "pgvector>=0.5",
+    "prometheus-client>=0.27",
+    "psycopg[binary,pool]>=3.3",
+    "pydantic-settings>=2.10",
+    "python-multipart>=0.0.37",
+    "redis>=8.2",
+    "sqlalchemy>=2.1",
+    "structlog>=26.1",
+    "uvicorn[standard]>=0.58",
+]
+
+[project.scripts]
+platform-worker = "entrypoints.worker:main"
+platform-admin = "entrypoints.admin:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29",
+    "mypy>=1.15",
+    "pytest>=9.2",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.11",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = ["entrypoints", "foundation", "products"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs Postgres and Redis (deploy/dev.sh up)"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "S", "ASYNC", "RUF"]
+ignore = ["B008", "RUF001", "RUF002"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+"tools/**" = ["S", "E501"]
+
+[tool.mypy]
+python_version = "3.13"
+packages = ["entrypoints", "foundation", "products"]
+mypy_path = "src"
+check_untyped_defs = true
+disallow_untyped_defs = true
+ignore_missing_imports = true
