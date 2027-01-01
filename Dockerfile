@@ -8,7 +8,7 @@ COPY README.md ./
 COPY src ./src
 RUN uv sync --locked --no-dev --no-editable
 
-FROM python:3.13-slim-trixie
+FROM python:3.15-slim-trixie
 RUN useradd --uid 10001 --no-create-home app
 WORKDIR /app
 COPY --from=build /app/.venv ./.venv
